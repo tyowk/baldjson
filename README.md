@@ -5,7 +5,7 @@ Write config and data files the way you actually think. no quote soup, no traili
 
 ## *\*cough\** Format
 
-```json
+```
 # This is a comment, // and /* */ also work. cuz why not?
 
 (
