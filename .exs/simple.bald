@@ -1,0 +1,17 @@
+(
+    key: value;
+    nested: (
+        key: value;
+    );
+    array: [
+        value;
+        value;
+        value;
+        [nested; array];
+        (
+            key: value;
+        );
+    ];
+    longassvalue: hello this is a json clone
+    support new line;
+)

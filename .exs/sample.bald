@@ -1,0 +1,66 @@
+# BaldJSON sample file
+# This is a comment, also support // /**/ comments. cuz why not?
+
+(
+    name: John Doe;
+    age: 30;
+    active: true;
+    score: 98.6;
+    nickname: null;
+
+    // Nested object
+    address: (
+        street: 123 Sayang Semuanya;
+        city: Bandar Lampung;
+        zip: 12345;
+        country: Indonesia;
+    );
+
+    // Array of mixed types
+    tags: [
+        developer;
+        open-source;
+        "bald json user";
+        42;
+        true;
+    ];
+
+    // Nested array
+    matrix: [
+        [1; 2; 3];
+        [4; 5; 6];
+        [7; 8; 9];
+    ];
+
+    // Array of objects
+    contacts: [
+        (
+            name: Budi;
+            email: "budi@uwu.com";
+        );
+        (
+            name: Tono;
+            email: "tono@miaw.com";
+        );
+    ];
+
+    // Multi-word unquoted string value (ends at ;)
+    bio: Software engineer who loves clean syntax
+    and hates unnecessary punctuation;
+
+    // Quoted string with escapes
+    greeting: "Hello, \"world\"!\nWelcome to BaldJSON.";
+
+    // Deeply nested
+    config: (
+        server: (
+            host: localhost;
+            port: 4444;
+            tls: false;
+        );
+        limits: (
+            maxConnections: 100;
+            timeout: 30;
+        );
+    );
+)
