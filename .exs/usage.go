@@ -3,8 +3,9 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"github.com/tyowk/baldjson/bald"
 	"os"
+
+	"github.com/tyowk/baldjson/bald"
 )
 
 type Address struct {
@@ -48,164 +49,77 @@ type Person struct {
 	Config   AppConfig `json:"config"`
 }
 
-func main() {
-	fmt.Println("DEMO")
-	fmt.Println()
-	fmt.Println("1. Unmarshal: .bald file to Go struct")
-	var person Person
-	if err := bald.UnmarshalFile(".exs/sample.bald", &person); err != nil {
-		fmt.Fprintln(os.Stderr, "unmarshal error:", err)
+type Service struct {
+	AppName string   `json:"app_name"`
+	Version string   `json:"version"`
+	Debug   bool     `json:"debug"`
+	Port    int      `json:"port"`
+	Tags    []string `json:"tags"`
+}
+
+func check(step string, err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", step, err)
 		os.Exit(1)
 	}
-	fmt.Printf("Name:   %s\n", person.Name)
-	fmt.Printf("Age:    %d\n", person.Age)
-	fmt.Printf("Active: %v\n", person.Active)
-	fmt.Printf("Score:  %.1f\n", person.Score)
-	fmt.Printf("City:   %s\n", person.Address.City)
-	fmt.Printf("Tags:   %v\n", person.Tags)
-	fmt.Printf("Bio:    %s\n", person.Bio)
-	fmt.Println()
+}
 
-	fmt.Println("2. Unmarshal: bald bytes Go struct)")
-	baldSrc := []byte(`(
-            name: Jane Doe;
-            age: 76;
-            active: true;
-        )`)
+func main() {
+	fmt.Println("1. UnmarshalFile")
+	var person Person
+	check("unmarshal file", bald.UnmarshalFile(".exs/sample.bald", &person))
+	fmt.Printf("%s, %d, active=%v, score=%.1f, city=%s\n", person.Name, person.Age, person.Active, person.Score, person.Address.City)
+	fmt.Printf("tags=%v\nbio=%s\n\n", person.Tags, person.Bio)
+
+	fmt.Println("2. Unmarshal")
 	var p2 struct {
 		Name   string `json:"name"`
 		Age    int    `json:"age"`
 		Active bool   `json:"active"`
 	}
-	if err := bald.Unmarshal(baldSrc, &p2); err != nil {
-		fmt.Fprintln(os.Stderr, "unmarshal error:", err)
-		os.Exit(1)
-	}
-	fmt.Printf("Name: %s, Age: %d, Active: %v\n", p2.Name, p2.Age, p2.Active)
-	fmt.Println()
+	check("unmarshal", bald.Unmarshal([]byte("(name: Jane Doe; age: 76; active: true;)"), &p2))
+	fmt.Printf("%+v\n\n", p2)
 
-	fmt.Println("3. Marshal (Go struct to BaldJSON)")
-	type SimpleConfig struct {
-		AppName string   `json:"app_name"`
-		Version string   `json:"version"`
-		Debug   bool     `json:"debug"`
-		Port    int      `json:"port"`
-		Tags    []string `json:"tags"`
-	}
-	cfg := SimpleConfig{
-		AppName: "my-service-uwu-miaw",
+	fmt.Println("3. Marshal")
+	cfg := Service{
+		AppName: "my-service",
 		Version: "1.2.3",
-		Debug:   false,
 		Port:    8080,
-		Tags:    []string{"production", "v2", "stable"},
+		Tags:    []string{"production", "v2", "true", "a: b", ""},
 	}
-	baldBytes, err := bald.Marshal(cfg)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "marshal error:", err)
-		os.Exit(1)
-	}
-	fmt.Println(string(baldBytes))
+	out, err := bald.Marshal(cfg)
+	check("marshal", err)
+	fmt.Println(string(out))
 
-	fmt.Println("4. ToJSON (bald bytes to JSON)")
-	serverBald := []byte(`(
-            server: (
-                host: localhost;
-                port: 9000;
-                tls: true;
-                );
-            workers: 4;
-            tags: [alpha; beta; stable];
-        )`)
-	jsonBytes, err := bald.ToJSON(serverBald)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ToJSON error:", err)
-		os.Exit(1)
-	}
-	fmt.Println(string(jsonBytes))
+	fmt.Println("\n4. Compact marshal for API responses")
+	out, err = bald.MarshalIndent(cfg, 0)
+	check("marshal compact", err)
+	fmt.Println(string(out))
 
-	fmt.Println("5. FromJSON (JSON to BaldJSON)")
-	jsonSrc := []byte(`{"name":"MJ","age":30,"roles":["admin","user"],"active":true}`)
-	baldOut, err := bald.FromJSON(jsonSrc)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "FromJSON error:", err)
-		os.Exit(1)
-	}
-	fmt.Println(string(baldOut))
+	fmt.Println("\n5. ToJSON")
+	js, err := bald.ToJSON([]byte("(server: (host: localhost; port: 9000; tls: true;); tags: [alpha; beta];)"))
+	check("to json", err)
+	fmt.Println(string(js))
 
-	fmt.Println("6. Decoder streaming API")
-	inline := []byte(`(name: Bobbie; score: 42; active: false;)`)
-	dec := bald.NewDecoder(bytes.NewReader(inline))
+	fmt.Println("\n6. FromJSON")
+	out, err = bald.FromJSON([]byte(`{"name":"MJ","age":30,"roles":["admin","user"],"id":9007199254740993}`))
+	check("from json", err)
+	fmt.Println(string(out))
+
+	fmt.Println("\n7. Decoder")
 	var decoded map[string]any
-	if err := dec.Decode(&decoded); err != nil {
-		fmt.Fprintln(os.Stderr, "decode error:", err)
-	} else {
-		fmt.Printf("Decoded: name=%v  score=%v  active=%v\n",
-			decoded["name"], decoded["score"], decoded["active"])
-	}
-	fmt.Println()
+	check("decode", bald.NewDecoder(bytes.NewReader([]byte("(name: Bobbie; score: 42; active: false;)"))).Decode(&decoded))
+	fmt.Println(decoded)
 
-	fmt.Println("7. Encoder streaming API")
+	fmt.Println("\n8. Encoder")
 	enc := bald.NewEncoder(os.Stdout)
-	enc.SetIndent(4)
-	if err := enc.Encode(map[string]any{
-		"language": "BaldJSON",
-		"version":  "0.2.0",
-		"features": []any{"no-quotes", "semicolons", "nested-objects", "comments"},
-	}); err != nil {
-		fmt.Fprintln(os.Stderr, "encode error:", err)
-	}
+	enc.SetIndent(2)
+	check("encode", enc.Encode(map[string]any{"language": "BaldJSON", "features": []any{"no-quotes", "semicolons"}}))
 
-	fmt.Println("8. Round-trip (struct to bald to struct again, idk)")
-	original := SimpleConfig{
-		AppName: "roundtrip-test-miaw-miaw",
-		Version: "0.0.1",
-		Debug:   true,
-		Port:    3000,
-		Tags:    []string{"test", "dev"},
-	}
-	baldRaw, _ := bald.Marshal(original)
-	fmt.Println("  Bald form:\n" + indent(string(baldRaw), "    "))
-
-	var recovered SimpleConfig
-	if err := bald.Unmarshal(baldRaw, &recovered); err != nil {
-		fmt.Fprintln(os.Stderr, "round-trip unmarshal:", err)
-		os.Exit(1)
-	}
-	fmt.Printf("  Recovered: %+v\n", recovered)
-	ok := original.AppName == recovered.AppName &&
-		original.Version == recovered.Version &&
-		original.Debug == recovered.Debug &&
-		original.Port == recovered.Port &&
-		len(original.Tags) == len(recovered.Tags)
-	if ok {
-		fmt.Println("  dw, Round-trip successful")
-	} else {
-		fmt.Println("  yntw, Round-trip MISMATCH")
-		os.Exit(1)
-	}
-}
-
-func indent(s, prefix string) string {
-	out := ""
-	for _, line := range splitLines(s) {
-		out += prefix + line + "\n"
-	}
-	return out
-}
-
-func splitLines(s string) []string {
-	var lines []string
-	cur := ""
-	for _, r := range s {
-		if r == '\n' {
-			lines = append(lines, cur)
-			cur = ""
-		} else {
-			cur += string(r)
-		}
-	}
-	if cur != "" {
-		lines = append(lines, cur)
-	}
-	return lines
+	fmt.Println("\n9. Round trip")
+	var recovered Service
+	raw, err := bald.Marshal(cfg)
+	check("marshal", err)
+	check("unmarshal", bald.Unmarshal(raw, &recovered))
+	fmt.Printf("%+v\n", recovered)
 }

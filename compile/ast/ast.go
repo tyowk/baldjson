@@ -6,7 +6,6 @@ const (
 	KindDocument NodeKind = "Document"
 	KindObject   NodeKind = "Object"
 	KindArray    NodeKind = "Array"
-	KindPair     NodeKind = "Pair"
 	KindString   NodeKind = "String"
 	KindNumber   NodeKind = "Number"
 	KindBool     NodeKind = "Bool"
@@ -23,18 +22,16 @@ type Document struct {
 
 func (d *Document) Kind() NodeKind { return KindDocument }
 
-type Object struct {
-	Pairs []*Pair
-}
-
-func (o *Object) Kind() NodeKind { return KindObject }
-
 type Pair struct {
 	Key   string
 	Value Node
 }
 
-func (p *Pair) Kind() NodeKind { return KindPair }
+type Object struct {
+	Pairs []Pair
+}
+
+func (o *Object) Kind() NodeKind { return KindObject }
 
 type Array struct {
 	Items []Node

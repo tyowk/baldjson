@@ -1,3 +1,3 @@
 module github.com/tyowk/baldjson
 
-go 1.25.5
+go 1.27

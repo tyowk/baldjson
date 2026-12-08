@@ -1,30 +1,23 @@
 package bald
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/tyowk/baldjson/compile/emitter"
-	"github.com/tyowk/baldjson/compile/lexer"
-	"github.com/tyowk/baldjson/compile/parser"
 	"io"
 	"os"
-	"strings"
+
+	"github.com/tyowk/baldjson/compile/emitter"
+	"github.com/tyowk/baldjson/compile/parser"
 )
 
+const DefaultIndent = 4
+
 type ParseError struct {
-	File   string
-	Errors []string
-}
-
-type Decoder struct {
-	r   io.Reader
-	buf []byte
-}
-
-type Encoder struct {
-	w      io.Writer
-	indent int
+	File string
+	Line int
+	Col  int
+	Msg  string
 }
 
 func (e *ParseError) Error() string {
@@ -32,22 +25,18 @@ func (e *ParseError) Error() string {
 	if label == "" {
 		label = "<input>"
 	}
-	return fmt.Sprintf("baldjson: %d error(s) in %s:\n  %s", len(e.Errors), label, strings.Join(e.Errors, "\n  "))
+	return fmt.Sprintf("baldjson: %s:%d:%d: %s", label, e.Line, e.Col, e.Msg)
 }
 
 func compile(src []byte, filename string, indent int) ([]byte, error) {
-	l := lexer.New(string(src))
-	tokens := l.Tokenize()
-	if len(l.Errors) > 0 {
-		return nil, &ParseError{File: filename, Errors: l.Errors}
+	doc, err := parser.Parse(string(src))
+	if err != nil {
+		var pe *parser.Error
+		if errors.As(err, &pe) {
+			return nil, &ParseError{File: filename, Line: pe.Line, Col: pe.Col, Msg: pe.Msg}
+		}
+		return nil, err
 	}
-
-	p := parser.New(tokens)
-	doc := p.Parse()
-	if len(p.Errors) > 0 {
-		return nil, &ParseError{File: filename, Errors: p.ErrorStrings()}
-	}
-
 	out, err := emitter.Emit(doc, indent)
 	if err != nil {
 		return nil, fmt.Errorf("baldjson: emit: %w", err)
@@ -56,27 +45,24 @@ func compile(src []byte, filename string, indent int) ([]byte, error) {
 }
 
 func ToJSON(src []byte) ([]byte, error) {
-	expanded, err := compile(src, "", 2)
-	if err != nil {
-		return nil, err
-	}
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, expanded); err != nil {
-		return nil, fmt.Errorf("baldjson: compact json: %w", err)
-	}
-	return buf.Bytes(), nil
+	return compile(src, "", 0)
 }
 
 func ToJSONIndent(src []byte, indent int) ([]byte, error) {
 	return compile(src, "", indent)
 }
 
+func Valid(src []byte) bool {
+	_, err := parser.Parse(string(src))
+	return err == nil
+}
+
 func Unmarshal(data []byte, v any) error {
-	jsonBytes, err := ToJSON(data)
+	out, err := compile(data, "", 0)
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(jsonBytes, v)
+	return json.Unmarshal(out, v)
 }
 
 func UnmarshalFile(path string, v any) error {
@@ -84,42 +70,36 @@ func UnmarshalFile(path string, v any) error {
 	if err != nil {
 		return fmt.Errorf("baldjson: read file %q: %w", path, err)
 	}
-	jsonBytes, err := compile(data, path, 2)
+	out, err := compile(data, path, 0)
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(jsonBytes, v)
+	return json.Unmarshal(out, v)
 }
 
 func Marshal(v any) ([]byte, error) {
-	jsonBytes, err := json.Marshal(v)
-	if err != nil {
-		return nil, fmt.Errorf("baldjson: marshal to json: %w", err)
-	}
-	return FromJSON(jsonBytes)
+	return MarshalIndent(v, DefaultIndent)
 }
 
 func MarshalIndent(v any, indent int) ([]byte, error) {
-	jsonBytes, err := json.Marshal(v)
+	data, err := json.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("baldjson: marshal to json: %w", err)
 	}
-	return fromJSONIndent(jsonBytes, indent)
+	return FromJSONIndent(data, indent)
 }
 
-func FromJSON(jsonBytes []byte) ([]byte, error) {
-	return fromJSONIndent(jsonBytes, 4)
+func FromJSON(data []byte) ([]byte, error) {
+	return FromJSONIndent(data, DefaultIndent)
 }
 
-func fromJSONIndent(jsonBytes []byte, indent int) ([]byte, error) {
-	var v any
-	if err := json.Unmarshal(jsonBytes, &v); err != nil {
-		return nil, fmt.Errorf("baldjson: parse input json: %w", err)
-	}
-	var sb strings.Builder
-	writeValue(&sb, v, indent, 0)
-	sb.WriteByte('\n')
-	return []byte(sb.String()), nil
+func FromJSONIndent(data []byte, indent int) ([]byte, error) {
+	return fromJSON(data, indent)
+}
+
+type Decoder struct {
+	r    io.Reader
+	done bool
 }
 
 func NewDecoder(r io.Reader) *Decoder {
@@ -127,18 +107,24 @@ func NewDecoder(r io.Reader) *Decoder {
 }
 
 func (d *Decoder) Decode(v any) error {
-	if d.buf == nil {
-		var err error
-		d.buf, err = io.ReadAll(d.r)
-		if err != nil {
-			return fmt.Errorf("baldjson: read: %w", err)
-		}
+	if d.done {
+		return io.EOF
 	}
-	return Unmarshal(d.buf, v)
+	d.done = true
+	data, err := io.ReadAll(d.r)
+	if err != nil {
+		return fmt.Errorf("baldjson: read: %w", err)
+	}
+	return Unmarshal(data, v)
+}
+
+type Encoder struct {
+	w      io.Writer
+	indent int
 }
 
 func NewEncoder(w io.Writer) *Encoder {
-	return &Encoder{w: w, indent: 4}
+	return &Encoder{w: w, indent: DefaultIndent}
 }
 
 func (e *Encoder) SetIndent(spaces int) {

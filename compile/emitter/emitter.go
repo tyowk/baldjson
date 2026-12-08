@@ -1,108 +1,133 @@
 package emitter
 
 import (
-	"encoding/json"
 	"fmt"
-	"github.com/tyowk/baldjson/compile/ast"
-	"strconv"
 	"strings"
+
+	"github.com/tyowk/baldjson/compile/ast"
 )
 
 func Emit(doc *ast.Document, indent int) (string, error) {
-	val, err := emitNode(doc.Root, indent, 0)
-	if err != nil {
+	if doc == nil || doc.Root == nil {
+		return "", fmt.Errorf("empty document")
+	}
+	e := &emitter{indent: indent}
+	if err := e.node(doc.Root, 0); err != nil {
 		return "", err
 	}
-	return val, nil
+	return e.sb.String(), nil
 }
 
-func emitNode(node ast.Node, indent, depth int) (string, error) {
-	switch n := node.(type) {
+type emitter struct {
+	sb     strings.Builder
+	indent int
+}
+
+func (e *emitter) newline(depth int) {
+	if e.indent <= 0 {
+		return
+	}
+	e.sb.WriteByte('\n')
+	e.sb.WriteString(strings.Repeat(" ", e.indent*depth))
+}
+
+func (e *emitter) node(n ast.Node, depth int) error {
+	switch v := n.(type) {
 	case *ast.Object:
-		return emitObject(n, indent, depth)
+		return e.object(v, depth)
 	case *ast.Array:
-		return emitArray(n, indent, depth)
+		return e.array(v, depth)
 	case *ast.String:
-		return emitString(n.Value), nil
+		Quote(&e.sb, v.Value)
 	case *ast.Number:
-		return n.Value, nil
+		e.sb.WriteString(v.Value)
 	case *ast.Bool:
-		if n.Value {
-			return "true", nil
+		if v.Value {
+			e.sb.WriteString("true")
+		} else {
+			e.sb.WriteString("false")
 		}
-		return "false", nil
 	case *ast.Null:
-		return "null", nil
+		e.sb.WriteString("null")
 	default:
-		return "null", fmt.Errorf("unknown node type: %T", node)
+		return fmt.Errorf("unknown node type %T", n)
 	}
+	return nil
 }
 
-func emitObject(obj *ast.Object, indent, depth int) (string, error) {
-	if len(obj.Pairs) == 0 {
-		return "{}", nil
+func (e *emitter) object(o *ast.Object, depth int) error {
+	if len(o.Pairs) == 0 {
+		e.sb.WriteString("{}")
+		return nil
 	}
-
-	prefix := strings.Repeat(" ", indent*depth)
-	innerPrefix := strings.Repeat(" ", indent*(depth+1))
-
-	var sb strings.Builder
-	sb.WriteString("{\n")
-
-	for i, pair := range obj.Pairs {
-		val, err := emitNode(pair.Value, indent, depth+1)
-		if err != nil {
-			return "", err
+	e.sb.WriteByte('{')
+	for i, pair := range o.Pairs {
+		if i > 0 {
+			e.sb.WriteByte(',')
 		}
-		sb.WriteString(innerPrefix)
-		sb.WriteString(emitString(pair.Key))
-		sb.WriteString(": ")
-		sb.WriteString(val)
-		if i < len(obj.Pairs)-1 {
-			sb.WriteString(",")
+		e.newline(depth + 1)
+		Quote(&e.sb, pair.Key)
+		e.sb.WriteByte(':')
+		if e.indent > 0 {
+			e.sb.WriteByte(' ')
 		}
-		sb.WriteString("\n")
+		if err := e.node(pair.Value, depth+1); err != nil {
+			return err
+		}
 	}
-
-	sb.WriteString(prefix)
-	sb.WriteString("}")
-	return sb.String(), nil
+	e.newline(depth)
+	e.sb.WriteByte('}')
+	return nil
 }
 
-func emitArray(arr *ast.Array, indent, depth int) (string, error) {
-	if len(arr.Items) == 0 {
-		return "[]", nil
+func (e *emitter) array(a *ast.Array, depth int) error {
+	if len(a.Items) == 0 {
+		e.sb.WriteString("[]")
+		return nil
 	}
-
-	prefix := strings.Repeat(" ", indent*depth)
-	innerPrefix := strings.Repeat(" ", indent*(depth+1))
-
-	var sb strings.Builder
-	sb.WriteString("[\n")
-
-	for i, item := range arr.Items {
-		val, err := emitNode(item, indent, depth+1)
-		if err != nil {
-			return "", err
+	e.sb.WriteByte('[')
+	for i, item := range a.Items {
+		if i > 0 {
+			e.sb.WriteByte(',')
 		}
-		sb.WriteString(innerPrefix)
-		sb.WriteString(val)
-		if i < len(arr.Items)-1 {
-			sb.WriteString(",")
+		e.newline(depth + 1)
+		if err := e.node(item, depth+1); err != nil {
+			return err
 		}
-		sb.WriteString("\n")
 	}
-
-	sb.WriteString(prefix)
-	sb.WriteString("]")
-	return sb.String(), nil
+	e.newline(depth)
+	e.sb.WriteByte(']')
+	return nil
 }
 
-func emitString(s string) string {
-
-	b, err := json.Marshal(s)
-	if err != nil {
-		return strconv.Quote(s)
+func Quote(sb *strings.Builder, s string) {
+	const hex = "0123456789abcdef"
+	sb.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			sb.WriteString(`\"`)
+		case '\\':
+			sb.WriteString(`\\`)
+		case '\n':
+			sb.WriteString(`\n`)
+		case '\r':
+			sb.WriteString(`\r`)
+		case '\t':
+			sb.WriteString(`\t`)
+		case '\b':
+			sb.WriteString(`\b`)
+		case '\f':
+			sb.WriteString(`\f`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				sb.WriteString(`\u00`)
+				sb.WriteByte(hex[r>>4])
+				sb.WriteByte(hex[r&0xF])
+			} else {
+				sb.WriteRune(r)
+			}
+		}
 	}
-	return string(b)
+	sb.WriteByte('"')
 }

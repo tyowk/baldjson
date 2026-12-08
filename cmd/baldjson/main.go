@@ -1,146 +1,128 @@
 package main
 
 import (
-	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
-	"github.com/tyowk/baldjson/bald"
-	"github.com/tyowk/baldjson/compile/emitter"
-	"github.com/tyowk/baldjson/compile/lexer"
-	"github.com/tyowk/baldjson/compile/parser"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tyowk/baldjson/bald"
 )
 
-const version = "MIAW"
+const version = "0.3.0"
 
 func main() {
-	var (
-		outputFlag   = flag.String("o", "", "output file (default: stdout)")
-		indentFlag   = flag.Int("indent", 2, "JSON indentation spaces")
-		validateFlag = flag.Bool("validate", false, "validate only, don't output")
-		versionFlag  = flag.Bool("version", false, "print version")
-		reverseFlag  = flag.Bool("json", false, "convert JSON to BaldJSON instead")
-	)
-	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, `
-BaldJSON Compiler v`+version+`
-a human-friendly JSON-like format (maybe)
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("baldjson", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	output := fs.String("o", "", "output file (default: stdout)")
+	indent := fs.Int("indent", 2, "indentation spaces, 0 for compact output")
+	validate := fs.Bool("validate", false, "validate only, don't output")
+	showVersion := fs.Bool("version", false, "print version")
+	reverse := fs.Bool("json", false, "convert JSON to BaldJSON instead")
+	fs.Usage = func() { usage(fs, stderr) }
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+
+	if *showVersion {
+		fmt.Fprintf(stdout, "baldjson v%s\n", version)
+		return 0
+	}
+
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return 2
+	}
+	input := fs.Arg(0)
+
+	if *indent < 0 {
+		fmt.Fprintln(stderr, "error: -indent must not be negative")
+		return 2
+	}
+
+	data, err := readInput(input, stdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: cannot read input: %v\n", err)
+		return 1
+	}
+
+	var out []byte
+	if *reverse {
+		out, err = bald.FromJSONIndent(data, *indent)
+	} else {
+		if input != "-" && !strings.HasSuffix(input, ".bald") {
+			fmt.Fprintf(stderr, "warning: %q does not have a .bald extension\n", input)
+		}
+		out, err = bald.ToJSONIndent(data, *indent)
+		var pe *bald.ParseError
+		if errors.As(err, &pe) {
+			pe.File = input
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+
+	if *validate {
+		fmt.Fprintf(stdout, "%s is valid\n", filepath.Base(input))
+		return 0
+	}
+
+	out = append(out, '\n')
+	if *output == "" {
+		if _, err := stdout.Write(out); err != nil {
+			fmt.Fprintf(stderr, "error: writing output: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if err := os.WriteFile(*output, out, 0o644); err != nil {
+		fmt.Fprintf(stderr, "error: writing output: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stderr, "wrote %s\n", *output)
+	return 0
+}
+
+func readInput(path string, stdin io.Reader) ([]byte, error) {
+	if path == "-" {
+		return io.ReadAll(stdin)
+	}
+	return os.ReadFile(path)
+}
+
+func usage(fs *flag.FlagSet, w io.Writer) {
+	fmt.Fprintf(w, `BaldJSON v%s
 
 Usage:
-  baldjson [flags] <file.bald>          compile .bald to JSON
-  baldjson --json [flags] <file>        convert JSON to .bald
+  baldjson [flags] <file.bald|->          compile BaldJSON to JSON
+  baldjson --json [flags] <file.json|->   convert JSON to BaldJSON
 
-Flags:`)
-		flag.PrintDefaults()
-		fmt.Fprintln(os.Stderr, `
-Format overview:
-  Objects   : ( key: value; key2: value2; )
-  Arrays    : [ item; item; [ nested; ] ]
-  Strings   : unquoted multi-word/multi-line until ;  OR  "quoted"
-  Numbers   : 42  3.14  -1
-  Booleans  : true / false
-  Null      : null / nil / none
-  Comments  : // line    /* block */    # hash
+Flags:
+`, version)
+	fs.PrintDefaults()
+	fmt.Fprint(w, `
+Format:
+  Objects   ( key: value; key2: value2; )
+  Arrays    [ item; item; [ nested; ] ]
+  Strings   unquoted text until ';' or "quoted" with escapes
+  Numbers   42  3.14  -1  1e5
+  Booleans  true / false
+  Null      null / nil / none
+  Comments  // line   /* block */   # hash
 
-Reserved tokens ( ) [ ] : ; cannot appear unquoted in value or key position.
-
-Go library:
-  import "github.com/tyowk/baldjson/bald"
-
-  bald.Unmarshal(data, &v)       // .bald bytes to Go value
-  bald.Marshal(v)                // Go value    to .bald bytes
-  bald.ToJSON(data)              // .bald bytes to JSON bytes
-  bald.FromJSON(data)            // JSON bytes  to .bald bytes
-  bald.NewDecoder(r).Decode(&v)  // streaming decode
-  bald.NewEncoder(w).Encode(v)   // streaming encode`)
-	}
-	flag.Parse()
-
-	if *versionFlag {
-		fmt.Printf("baldjson v%s\n", version)
-		return
-	}
-
-	args := flag.Args()
-	if len(args) == 0 {
-		flag.Usage()
-		os.Exit(1)
-	}
-
-	inputFile := args[0]
-
-	if *reverseFlag {
-		data, err := os.ReadFile(inputFile)
-		if err != nil {
-			fatalf("cannot read file: %v", err)
-		}
-		out, err := bald.FromJSON(data)
-		if err != nil {
-			fatalf("from-json: %v", err)
-		}
-		writeOutput(*outputFlag, out)
-		return
-	}
-
-	if !strings.HasSuffix(inputFile, ".bald") {
-		fmt.Fprintf(os.Stderr, "warning: %q does not have .bald extension\n", inputFile)
-	}
-
-	data, err := os.ReadFile(inputFile)
-	if err != nil {
-		fatalf("cannot read file: %v", err)
-	}
-
-	l := lexer.New(string(data))
-	tokens := l.Tokenize()
-	if len(l.Errors) > 0 {
-		fmt.Fprintf(os.Stderr, "lexer errors in %s:\n", inputFile)
-		for _, e := range l.Errors {
-			fmt.Fprintf(os.Stderr, "  %s\n", e)
-		}
-		os.Exit(1)
-	}
-
-	p := parser.New(tokens)
-	doc := p.Parse()
-	if len(p.Errors) > 0 {
-		fmt.Fprintf(os.Stderr, "parse errors in %s:\n", inputFile)
-		for _, e := range p.Errors {
-			fmt.Fprintf(os.Stderr, "  %s\n", e.Error())
-		}
-		os.Exit(1)
-	}
-
-	if *validateFlag {
-		fmt.Printf("dw, %s is valid BaldJSON\n", filepath.Base(inputFile))
-		return
-	}
-	jsonStr, err := emitter.Emit(doc, *indentFlag)
-	if err != nil {
-		fatalf("emit: %v", err)
-	}
-	jsonOut := []byte(jsonStr)
-	if !json.Valid(jsonOut) {
-		fatalf("internal error: emitted invalid JSON, dont report a bug\n%s", jsonStr)
-	}
-
-	writeOutput(*outputFlag, append(jsonOut, '\n'))
-}
-
-func writeOutput(path string, data []byte) {
-	if path != "" {
-		if err := os.WriteFile(path, data, 0644); err != nil {
-			fatalf("writing output: %v", err)
-		}
-		fmt.Fprintf(os.Stderr, "wrote %s\n", path)
-	} else {
-		os.Stdout.Write(data)
-	}
-}
-
-func fatalf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "error: "+format+"\n", args...)
-	os.Exit(1)
+Unquoted values cannot contain : ; ( ) [ ] or ", wrap them in quotes.
+`)
 }

@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 cd "$(dirname "$0")"
 
-echo "Building baldjson..."
+test -z "$(gofmt -s -l .)" || { gofmt -s -l .; exit 1; }
+go vet ./...
+go vet .exs/usage.go
+go test -race -count=1 ./...
 go build -o bin/baldjson ./cmd/baldjson/
-echo "Done."
-echo ""
-echo "CLI usage:"
-echo "  baldjson file.bald                  compile .bald to JSON"
-echo "  baldjson --json file.json           convert JSON to .bald"
-echo "  baldjson --validate file.bald       syntax check"
-echo "  baldjson --indent 4 file.bald       custom indentation"
-echo "  baldjson -o out.json file.bald      write to file"
+
+echo "built bin/baldjson"
